@@ -1,0 +1,107 @@
+diff -ru --no-dereference a/src/map/include/map/grid_map.h b/src/map/include/map/grid_map.h
+--- a/src/map/include/map/grid_map.h	2026-12-23 12:40:37.278431483 +0100
++++ b/src/map/include/map/grid_map.h	2026-12-23 12:40:37.361432089 +0100
+@@ -216,6 +216,7 @@
+             inline const vector<double>& getESDFBuffer2d() const { return esdf_buffer_2d; }
+             inline const vector<double>& getESDFBuffer3d() const { return esdf_buffer_3d; }
+             inline const vector<std::array<float, 8>>& getBoxes() const { return boxes; }
++            inline const pcl::PointCloud<pcl::PointXYZ>& getCloudMap() const { return cloud_map; }
+     };
+ 
+     inline double GridMap::getDistance(const Eigen::Vector3d& pos)
+diff -ru --no-dereference a/src/planner/src/planner.cpp b/src/planner/src/planner.cpp
+--- a/src/planner/src/planner.cpp	2026-12-23 12:40:37.280431498 +0100
++++ b/src/planner/src/planner.cpp	2026-12-23 12:40:37.361432089 +0100
+@@ -1,5 +1,60 @@
+ #include "planner/planner.h"
+ 
++#include <cstdlib>
++#include <fstream>
++#include <iomanip>
++#include <sstream>
++
++namespace
++{
++    // Optional per-trial record (off unless TOPAY_DUMP_DIR is set). It runs after the planning
++    // time of the trial has been taken, so it changes neither the plans nor the statistics.
++    // TOPAY_DUMP_EVERY=n (default 1) keeps the trajectory and the map of every n-th trial only.
++    void dumpTrial(const char* method, size_t trial, bool succ, double plan_time,
++                   const nmoma_planner::MomaTraj& traj, const Eigen::VectorXd& start,
++                   const Eigen::VectorXd& end, const nmoma_planner::GridMap& map, bool with_map)
++    {
++        std::cout << "[trial] " << trial << " " << method << " succ=" << succ
++                  << " time_s=" << plan_time << std::endl;
++        const char* dir = std::getenv("TOPAY_DUMP_DIR");
++        if (dir == nullptr) return;
++        const std::string base = std::string(dir) + "/";
++        const double duration = succ ? traj.getTotalDuration() : 0.0;
++        std::ofstream csv(base + "trials.csv", std::ios::app);
++        csv << std::setprecision(10) << trial << "," << method << "," << succ << "," << plan_time
++            << "," << duration;
++        for (int i = 0; i < start.size(); i++) csv << "," << start(i);
++        for (int i = 0; i < end.size(); i++) csv << "," << end(i);
++        csv << "\n";
++
++        const char* every_env = std::getenv("TOPAY_DUMP_EVERY");
++        const size_t every = every_env ? std::max(1, std::atoi(every_env)) : 1;
++        if (trial % every != 0) return;
++        if (with_map)
++        {
++            std::ofstream cloud(base + "map_" + std::to_string(trial) + ".f32", std::ios::binary);
++            for (const auto& p : map.getCloudMap().points)
++            {
++                const float xyz[3] = {p.x, p.y, p.z};
++                cloud.write(reinterpret_cast<const char*>(xyz), sizeof(xyz));
++            }
++        }
++        if (!succ) return;
++        // First line: start x y yaw. Then one line per piece: duration and the 9 x 6 coefficients,
++        // row by row, highest power first (rows: yaw, arc length, seven joints).
++        std::ofstream out(base + "traj_" + std::to_string(trial) + "_" + method + ".txt");
++        out << std::setprecision(17) << traj.start_state.transpose() << "\n";
++        for (int i = 0; i < traj.poly_traj.getPieceNum(); i++)
++        {
++            const auto& piece = traj.poly_traj[i];
++            out << piece.getDuration();
++            for (int r = 0; r < 9; r++)
++                for (int c = 0; c < 6; c++) out << " " << piece.getCoeffMat()(r, c);
++            out << "\n";
++        }
++    }
++}
++
+ namespace nmoma_planner
+ {
+     void Planner::init(ros::NodeHandle& nh)
+@@ -408,6 +463,7 @@
+                     num_moma_succ++;
+                     moma_path = moma_traj.getTotalDuration();
+                 }
++                dumpTrial("TopAY", num_plan, moma_succ, moma_duration, moma_traj, start_state, end_state, *grid_map, true);
+             }
+ 
+             bool nontopo_succ = false;
+@@ -422,6 +478,7 @@
+                     num_nontopo_succ++;
+                     nontopo_path = end_traj.getTotalDuration();
+                 }
++                dumpTrial("JPSOnly", num_plan, nontopo_succ, nontopo_duration, end_traj, start_state, end_state, *grid_map, false);
+             }
+ 
+ 
+@@ -437,6 +494,7 @@
+                     num_seq_succ++;
+                     seq_path = end_traj.getTotalDuration();
+                 }
++                dumpTrial("Sequential", num_plan, seq_succ, seq_duration, end_traj, start_state, end_state, *grid_map, false);
+             }
+ 
+             if (moma_succ && nontopo_succ && seq_succ) {
+@@ -576,6 +634,7 @@
+                     num_moma_succ++;
+                     moma_path = moma_traj.getTotalDuration();
+                 }
++                dumpTrial("TopAY", num_plan, moma_succ, moma_duration, moma_traj, start_state, end_state, *grid_map, true);
+             }
+ 
+             if (moma_succ) {

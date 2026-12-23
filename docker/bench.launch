@@ -1,0 +1,18 @@
+<launch>
+    <!-- The authors' launch file, headless, with the number of trials and the start-goal distance
+         as arguments (their files fix 1000 trials; "Small" of Table II is [3, 8] m). -->
+    <arg name="file" />            <!-- benchmark_tables, benchmark_cuboids, ablation_tables, ablation_cuboids -->
+    <arg name="stat_num" default="1000" />
+    <arg name="dist_min" default="3.0" />
+    <arg name="dist_max" default="8.0" />
+
+    <arg name="sim_time" default="false" />   <!-- true: /clock comes from slow_clock.py -->
+
+    <param name="/use_sim_time" type="bool" value="$(arg sim_time)" />
+    <include file="$(find planner)/launch/$(arg file).launch">
+        <arg name="rviz" value="false" />
+    </include>
+
+    <param name="/planner_node/agent/stat_num" type="int" value="$(arg stat_num)" />
+    <rosparam param="/planner_node/agent/startgoal_dist_range" subst_value="true">[$(arg dist_min), $(arg dist_max)]</rosparam>
+</launch>
