@@ -1,0 +1,37 @@
+# TopAY (ICRA 2026): headless benchmark demo on top of the authors' image.
+#
+# Build (from the repository root; the authors' Dockerfile is used unchanged):
+#   docker build -t topay .
+#   docker build -f docker/Dockerfile.demo -t topay:demo .
+#
+# Run (no display and no GPU needed):
+#   docker run --rm topay:demo
+#
+# One row of the paper's tables (Table II: benchmark_*, 3-8, 8-15 and 15-30 m; Table I: ablation_*):
+#   docker run --rm -v "$PWD/out:/out" --user "$(id -u):$(id -g)" -e HOME=/tmp topay:demo \
+#     docker/bench.sh benchmark_tables --trials 1000 --dist 8 15 --out /out/tables_medium
+#
+# The benchmark launch files are the authors'. docker/per_trial_record.patch adds an optional record
+# of every trial to the copy inside this image (it does not change the planner or its statistics).
+ARG BASE=topay
+FROM ${BASE}
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-scipy patch \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /home/topay
+COPY docker/per_trial_record.patch docker/
+RUN patch -p1 < docker/per_trial_record.patch \
+    && . /opt/ros/noetic/setup.sh \
+    && catkin_make -j2
+
+COPY docker docker
+# random_map (a required node of the launch files) writes env/map.pcd in its own package.
+RUN chmod +x docker/*.sh docker/*.py \
+    && chmod -R a+rwX src/simulator/random_map_generator/env \
+    && useradd -m -u 1000 demo
+ENV PYTHONUNBUFFERED=1
+USER demo
+CMD ["docker/run_demo.sh"]
